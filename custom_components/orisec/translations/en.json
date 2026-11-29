@@ -215,7 +215,7 @@
         },
         "critical": {
           "name": "Critical alerts",
-          "description": "Send Priority and Alarms as critical alerts that sound through silent / Do Not Disturb."
+          "description": "Categories sent as critical alerts that sound through silent / Do Not Disturb (must also be in Categories). true = Priority and Alarms, false = none."
         },
         "url": {
           "name": "Open on tap",

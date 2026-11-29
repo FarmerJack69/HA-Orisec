@@ -104,7 +104,9 @@ _PREFS = {
     vol.Optional("areas"): vol.All(cv.ensure_list, [vol.All(vol.Coerce(int), vol.Range(min=1, max=8))]),
     vol.Optional("zones"): vol.All(cv.ensure_list, [vol.All(vol.Coerce(int), vol.Range(min=1, max=250))]),
     vol.Optional("devices"): vol.All(cv.ensure_list, [cv.string]),
-    vol.Optional("critical"): cv.boolean,
+    # Categories sent as critical alerts; true/false still accepted (true = Priority and Alarms).
+    vol.Optional("critical"): vol.Any(
+        cv.boolean, vol.All(cv.ensure_list, [vol.In(sorted(p.NOTIFY_CATEGORIES))])),
     vol.Optional("url"): vol.Any(None, vol.All(cv.string, vol.Length(max=200))),
 }
 GET_NOTIFY_SCHEMA = vol.Schema({vol.Optional("config_entry_id"): cv.string, vol.Optional("user_id"): cv.string})
@@ -276,7 +278,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         others = []
         if admin:  # admins can pick any person's HA user to set up
             for u in await hass.auth.async_get_users():
-                if u.is_active and not u.system_generated:
+                # Users with no phone (kiosks, service accounts) can't be sent anything.
+                if u.is_active and not u.system_generated and (u.id == user_id or phones(hass, u.id)):
                     others.append({"user_id": u.id, "name": u.name or u.id,
                                    "set_up": u.id in coord.notifier.users()})
         return {

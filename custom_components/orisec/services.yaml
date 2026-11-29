@@ -148,8 +148,11 @@ set_notify_settings:
         object:
     critical:
       required: false
+      example: '["priority", "alarms"]'
       selector:
-        boolean:
+        select:
+          multiple: true
+          options: ["priority","alarms","tampers","faults","arming","test","restore","custom","chains","zones"]
     url:
       required: false
       example: /alarm-panel/alarm

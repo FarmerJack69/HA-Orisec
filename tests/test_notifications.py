@@ -153,7 +153,8 @@ def test_notifier_sends_to_the_right_people():
     hass = FakeHass()
     nt = n.Notifier(hass, "E", "Home")
     nt._all = {"E": {
-        "u1": {"enabled": True, "categories": ["alarms", "arming", "zones"], "zones": [2]},
+        "u1": {"enabled": True, "categories": ["alarms", "arming", "zones"], "zones": [2],
+               "critical": True},  # saved before 0.4.5: Priority + Alarms critical
         "u2": {"enabled": True, "categories": ["arming"], "areas": [2]},
     }}
     nt.handle({"category": "alarms", "text": "Intruder Alarm Zone 2 Lounge PIR", "area": "Home",
@@ -221,3 +222,60 @@ def test_icons():
     assert n.icon_for("alarms", 0)[0] == "mdi:shield-alert"
     for cat in p.NOTIFY_CATEGORIES:
         assert cat in n.ICONS
+
+
+# --- per-category critical + repeats (0.4.5b1) ---------------------------------
+
+def test_critical_is_a_list_of_categories():
+    assert n.clean({})["critical"] == ["priority"]  # new users: Priority only, as the official app
+    old_on = n.clean({"critical": True})  # saved before 0.4.5: Priority and Alarms
+    assert old_on["critical"] == ["priority", "alarms"]
+    assert n.clean({"critical": False})["critical"] == []
+    # Only categories that are switched on can be critical; unknown names dropped.
+    c = n.clean({"categories": ["alarms", "zones"], "critical": ["zones", "priority", "bogus"]})
+    assert c["critical"] == ["zones"]
+
+
+def _send_one(nt, hass, ev):
+    hass.calls.clear(); hass.tasks.clear()
+    nt._sent.clear()
+    nt.handle(ev)
+    _run(hass)
+    return hass.calls[0][1]["data"]
+
+
+def test_critical_only_for_chosen_categories():
+    hass = FakeHass()
+    nt = n.Notifier(hass, "E", "Home")
+    nt._all = {"E": {"u1": {"enabled": True, "categories": ["alarms", "faults", "zones"],
+                            "zones": [10], "critical": ["faults", "zones"]}}}
+    assert "push" not in _send_one(nt, hass, {"category": "alarms", "code": 0, "text": "Intruder Alarm 2", "areas": []})
+    assert _send_one(nt, hass, {"category": "faults", "code": 92, "text": "AC Failed", "areas": []})["push"]["interruption-level"] == "critical"
+    assert "push" in _send_one(nt, hass, {"category": "zones", "zone": 10, "text": "Zone 10 Gate Active", "areas": []})
+
+
+def test_same_event_repeating_is_limited_others_go_through():
+    hass = FakeHass()
+    nt = n.Notifier(hass, "E", "Home")
+    nt._all = {"E": {"u1": {"enabled": True, "categories": ["priority", "alarms"]}}}
+    mon10 = {"category": "alarms", "code": 162, "text": "Monitor Alarm 10", "areas": []}
+    for _ in range(7):
+        nt.handle(mon10)  # the same monitor zone over and over: one push
+    nt.handle({**mon10, "text": "Monitor Alarm 7"})  # another zone: goes through
+    nt.handle({"category": "priority", "code": 14, "text": "PA Alarm", "areas": []})  # another type
+    nt.handle({"category": "priority", "code": 14, "text": "PA Alarm", "areas": []})  # its repeat: dropped
+    _run(hass)
+    assert [c[1]["message"] for c in hass.calls] == ["Monitor Alarm 10", "Monitor Alarm 7", "PA Alarm"]
+    # After the window the same event sends again.
+    key = ("u1", 162, "Monitor Alarm 10")
+    nt._sent[key] -= n.EVENT_REPEAT_SECONDS + 1
+    hass.calls.clear(); hass.tasks.clear()
+    nt.handle(mon10); _run(hass)
+    assert len(hass.calls) == 1
+
+
+def test_repeats_share_a_tag():
+    a = n.tag_for({"category": "alarms", "code": 162, "text": "Monitor Alarm 10"})
+    assert a == n.tag_for({"category": "alarms", "code": 162, "text": "Monitor Alarm 10"})
+    assert a != n.tag_for({"category": "alarms", "code": 162, "text": "Monitor Alarm 7"})
+    assert n.tag_for({"category": "zones", "zone": 2}) == "orisec-zone-2"

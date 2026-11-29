@@ -21,9 +21,13 @@ from .const import NOTIFY_STORE
 
 _LOGGER = logging.getLogger(__name__)
 
-# Categories that can be sent as critical alerts (sound through silent / DND).
-URGENT = {"priority", "alarms"}
+# What an old on/off "critical" setting meant: these categories as critical alerts.
+URGENT = ("priority", "alarms")
 ZONE_REPEAT_SECONDS = 60  # one notification per zone per user in this window
+# The same panel event (same code and text, e.g. "Monitor Alarm 10") repeating
+# within this window is sent once. A different event, or the same kind from
+# another zone, always goes straight through.
+EVENT_REPEAT_SECONDS = 30
 # Icon and background colour per category, shown in place of the HA logo (iOS
 # companion app: notification_icon / color; Android uses them for the small icon
 # and accent colour). Disarm events get an open padlock.
@@ -49,13 +53,20 @@ def icon_for(category: str, code: int | None) -> tuple[str, str]:
     return ICONS.get(category, ("mdi:shield-home", "#1E88E5"))
 
 
+def tag_for(event: dict[str, Any]) -> str:
+    """Notification tag: a repeat of the same event replaces the last one on the phone."""
+    if event.get("category") == "zones":
+        return f"orisec-zone-{int(event.get('zone') or 0)}"
+    return f"orisec-{event.get('code')}-{slugify(event.get('text') or '')}"[:64]
+
+
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
     "categories": ["priority", "alarms", "tampers", "faults", "arming"],
     "areas": [],  # empty = all areas
     "zones": [],  # zones that notify when they go active
     "devices": [],  # mobile_app config entry ids; empty = all of the user's phones
-    "critical": True,
+    "critical": ["priority"],  # categories sent as critical alerts (sound through silent / DND)
     "url": "",  # dashboard path to open when tapped
 }
 
@@ -67,7 +78,11 @@ def clean(prefs: dict[str, Any]) -> dict[str, Any]:
     out["zones"] = sorted({int(z) for z in out["zones"]})
     out["devices"] = [str(d) for d in out["devices"]]
     out["enabled"] = bool(out["enabled"])
-    out["critical"] = bool(out["critical"])
+    crit = out["critical"]
+    if isinstance(crit, bool):  # settings saved before per-category critical
+        crit = URGENT if crit else []
+    crit = set(crit or [])
+    out["critical"] = [c for c in out["categories"] if c in crit]
     out["url"] = str(out["url"] or "")
     return out
 
@@ -109,7 +124,7 @@ class Notifier:
         self.title = title
         self._store: Store = Store(hass, 1, NOTIFY_STORE)
         self._all: dict[str, dict[str, dict[str, Any]]] = {}
-        self._zone_sent: dict[tuple[str, int], float] = {}
+        self._sent: dict[tuple, float] = {}
 
     async def async_load(self) -> None:
         self._all = await self._store.async_load() or {}
@@ -131,16 +146,28 @@ class Notifier:
         for user_id, prefs in self.users().items():
             if not wants(prefs, event):
                 continue
-            if event.get("category") == "zones":
-                key = (user_id, int(event.get("zone") or 0))
-                now = time.monotonic()
-                if now - self._zone_sent.get(key, -1e9) < ZONE_REPEAT_SECONDS:
-                    continue
-                self._zone_sent[key] = now
+            if self._repeat(user_id, event):
+                continue
             for ph in phones(self.hass, user_id):
                 if prefs["devices"] and ph["id"] not in prefs["devices"]:
                     continue
                 self.hass.async_create_task(self._send(ph, prefs, event))
+
+    def _repeat(self, user_id: str, event: dict[str, Any]) -> bool:
+        """True if this user was just sent the same event (then it's dropped)."""
+        if event.get("category") == "zones":
+            key: tuple = (user_id, "zone", int(event.get("zone") or 0))
+            window = ZONE_REPEAT_SECONDS
+        else:
+            key = (user_id, event.get("code"), event.get("text") or "")
+            window = EVENT_REPEAT_SECONDS
+        now = time.monotonic()
+        if now - self._sent.get(key, -1e9) < window:
+            return True
+        if len(self._sent) > 500:  # forget old entries
+            self._sent = {k: t for k, t in self._sent.items() if now - t < ZONE_REPEAT_SECONDS}
+        self._sent[key] = now
+        return False
 
     async def _send(self, phone: dict[str, str], prefs: dict[str, Any], event: dict[str, Any]) -> None:
         cat = event.get("category") or ""
@@ -151,13 +178,13 @@ class Notifier:
             message += f" ({when[:5]})"
         icon, colour = icon_for(cat, event.get("code"))
         data: dict[str, Any] = {
-            "group": "orisec", "tag": f"orisec-{cat}-{time.time_ns()}",
+            "group": "orisec", "tag": tag_for(event),
             "notification_icon": icon, "notification_icon_color": "#FFFFFF", "color": colour,
         }
         if prefs.get("url"):
             data["url"] = prefs["url"]  # iOS
             data["clickAction"] = prefs["url"]  # Android
-        if cat in URGENT and prefs.get("critical"):
+        if cat in prefs.get("critical", []):
             if phone["os"].lower().startswith("ios") or phone["os"].lower() in ("ipados", "macos"):
                 data["push"] = {"sound": {"name": "default", "critical": 1, "volume": 1.0},
                                 "interruption-level": "critical"}

@@ -2,6 +2,17 @@
 
 Newest first. Versions match `version` in `custom_components/orisec/manifest.json`.
 
+## 0.4.5 (Nov 2026)
+
+Notification settings you can tune per category.
+
+- **Critical alerts per category.** The single "Priority and Alarms as critical alerts" switch is gone. In the card's notification settings (the bell), each category now cycles **Off**, **On** (green) and **Critical** (red: sounds even on silent / Do Not Disturb). So a less important Log/Monitor zone, whose "Monitor Alarm" is in Alarms, doesn't have to wake anyone, or Faults can be made critical.
+  - Your settings carry over: if the old switch was on, Priority and Alarms are critical; if it was off, nothing is. New users start with only Priority critical, close to the official app.
+  - `orisec.set_notify_settings`: `critical` is now a list of categories, e.g. `["priority", "alarms"]`. `true` / `false` still work (`true` = Priority and Alarms).
+- **The same event repeating is sent once every 30 seconds.** A Log/Monitor zone that kept triggering sent a new critical alert for every panel log entry. Now the same event from the same zone is sent at most once every 30 seconds per person. A different event, or the same kind from another zone, always comes straight through, Priority included. Zone Notify keeps its once-a-minute limit.
+- **Repeats replace each other on the phone** instead of stacking up: each event type and zone has its own notification slot, so a newer one replaces the older one.
+- The bell's list of people (for admins) leaves out Home Assistant users with no phone, such as wall-tablet or service accounts, as nothing can be sent to them.
+
 ## 0.4.4 (Nov 2026)
 
 - **Network devices are named by model and network address**, the way the panel shows them: for example "Orisec TK-1250 1,1", "Orisec RK-720/920 1,2", "Orisec ZX-10 1,1", "Orisec Bell 1,2". Unknown models are named after their kind ("Keypad 1,3").

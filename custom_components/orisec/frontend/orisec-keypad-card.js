@@ -260,6 +260,10 @@ const CSS = `
   .tgl button.on i { background: #2fbf4f; }
   .tgl button.on i::after { left: 18px; }
   .tgl button[disabled] { opacity: .45; }
+  .tgl button i.tri { width: 54px; }
+  .tgl button.on i.tri::after { left: 18px; }
+  .tgl button.crit i.tri { background: #d32f2f; }
+  .tgl button.crit i.tri::after { left: 34px; content: "!"; color: #d32f2f; font: 700 13px/18px sans-serif; text-align: center; }
   .nset select { padding: 8px; border-radius: 8px; background: var(--card-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color, #555); }
   .nset .row2 { display: flex; gap: 10px; justify-content: center; margin-top: 6px; }
   .nset .row2 button { padding: 10px 24px; border-radius: 10px; }
@@ -787,6 +791,8 @@ class OrisecKeypadCard extends HTMLElement {
     const v = await this._loadNotify(userId);
     if (!v) { o.innerHTML = `<h3>Alarm notifications</h3><div class="err">Couldn't load the settings.</div><div class="row2"><button data-pinx="cancel">Close</button></div>`; return; }
     this._ndraft = JSON.parse(JSON.stringify(v.settings));
+    const c = this._ndraft.critical;  // list of categories; older settings had true/false
+    if (!Array.isArray(c)) this._ndraft.critical = c ? ["priority", "alarms"] : [];
     this._paintNotify();
   }
 
@@ -796,7 +802,12 @@ class OrisecKeypadCard extends HTMLElement {
     const users = v.users && v.users.length > 1
       ? `<select data-nuser>${v.users.map((u) => `<option value="${u.user_id}" ${u.user_id === v.user_id ? "selected" : ""}>${this._esc(u.name)}${u.set_up ? "" : " (not set up)"}</option>`).join("")}</select>`
       : `<div class="note">${this._esc(v.user_name)}</div>`;
-    const cats = Object.entries(v.categories).map(([k, l]) => tg(`c:${k}`, l, s.categories.includes(k), !s.enabled)).join("");
+    // Each type cycles Off -> On -> Critical (red: sounds even on silent).
+    const tri = (k, l) => {
+      const on = s.categories.includes(k), crit = on && s.critical.includes(k);
+      return `<button class="${crit ? "on crit" : on ? "on" : ""}" data-ntg="c:${k}" ${s.enabled ? "" : "disabled"} title="${crit ? "Critical" : on ? "On" : "Off"}"><span>${this._esc(l)}</span><i class="tri"></i></button>`;
+    };
+    const cats = Object.entries(v.categories).map(([k, l]) => tri(k, l)).join("");
     const areas = v.areas.length > 1
       ? `<div class="sec">Areas</div><div class="tgl">${v.areas.map((a) => tg(`a:${a.area}`, a.name, !s.areas.length || s.areas.includes(a.area), !s.enabled)).join("")}</div>` : "";
     const phones = v.phones.length
@@ -806,8 +817,8 @@ class OrisecKeypadCard extends HTMLElement {
     o.innerHTML = `<h3>Alarm notifications</h3>${users}
       <div class="tgl one">${tg("enabled", "Send me alarm notifications", s.enabled)}</div>
       <div class="sec">Notifications</div><div class="tgl">${cats}</div>
+      <div class="note">Tap to switch Off, On, Critical. Red = critical alert (sounds even on silent).</div>
       <div class="note">${nz}</div>${areas}${phones}
-      <div class="tgl one">${tg("critical", "Priority and Alarms as critical alerts (sound even on silent)", s.critical, !s.enabled)}</div>
       <div class="err"></div>
       <div class="row2"><button data-pinx="cancel">Cancel</button><button class="save" data-nsave>Save</button></div>`;
     const sel = o.querySelector("[data-nuser]");
@@ -817,8 +828,13 @@ class OrisecKeypadCard extends HTMLElement {
   _notifyToggle(key) {
     const s = this._ndraft, v = this._nv;
     const flip = (arr, x) => (arr.includes(x) ? arr.filter((y) => y !== x) : [...arr, x]);
-    if (key === "enabled" || key === "critical") s[key] = !s[key];
-    else if (key.startsWith("c:")) s.categories = flip(s.categories, key.slice(2));
+    if (key === "enabled") s.enabled = !s.enabled;
+    else if (key.startsWith("c:")) {  // Off -> On -> Critical -> Off
+      const k = key.slice(2);
+      if (!s.categories.includes(k)) s.categories = [...s.categories, k];
+      else if (!s.critical.includes(k)) s.critical = [...s.critical, k];
+      else { s.categories = s.categories.filter((c) => c !== k); s.critical = s.critical.filter((c) => c !== k); }
+    }
     else if (key.startsWith("a:")) {
       const all = v.areas.map((a) => a.area);
       const cur = s.areas.length ? s.areas : all;
@@ -836,7 +852,7 @@ class OrisecKeypadCard extends HTMLElement {
   async _notifySave() {
     const s = this._ndraft, v = this._nv;
     const data = { user_id: v.user_id, enabled: s.enabled, categories: s.categories, areas: s.areas,
-      zones: s.zones, devices: s.devices, critical: s.critical, url: s.url || window.location.pathname };
+      zones: s.zones, devices: s.devices, critical: s.critical.filter((c) => s.categories.includes(c)), url: s.url || window.location.pathname };
     try {
       const res = await this._notifyCall("set_notify_settings", data);
       if (this._nmine && res.user_id === this._nmine.user_id) this._nmine = res;
