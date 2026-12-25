@@ -21,7 +21,7 @@ A cheap ESP32 on the panel's COM port, running ESPHome, turns the panel's serial
 The author's CP50 works wired directly. The ESP32's pins are 3.3 V, though, so if your panel's COM port idles at 5 V on T, put a level shifter or a resistor divider on GPIO16. If nothing comes through, T and R are probably swapped.
 
 ## Panel setting
-Set the COM port you wired to **Mode 0 (W-RKP/UDL)**, at **115200** baud. If you use another speed, change `uart_baud` in the YAML to match.
+Set the COM port you wired to **Mode 0 (W-RKP/UDL)**. There's no baud rate setting on the panel: the author's CP50 runs at 115200 in this mode, which is what the YAML uses.
 
 ## First flash
 1. Copy `orisec-bridge.yaml` into your ESPHome config folder (in HA: `/config/esphome/`).
